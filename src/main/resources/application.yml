@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: skill-hitl-poc
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: llama3.2:latest
+          temperature: 0.0
+          num-ctx: 8192
+
+server:
+  port: 8080
+
+logging:
+  level:
+    org.bsc.langgraph4j: DEBUG
+    org.springframework.ai.chat.client: DEBUG

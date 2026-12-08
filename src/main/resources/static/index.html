@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LangGraph4j + Spring AI | Animated Orbital Sub-Agent & HITL Console</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @keyframes orbitSpin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        @keyframes orbitReverse {
+            from { transform: rotate(360deg); }
+            to { transform: rotate(0deg); }
+        }
+        @keyframes radarPulse {
+            0% { transform: scale(0.95); opacity: 0.75; }
+            70% { transform: scale(1.28); opacity: 0; }
+            100% { transform: scale(1.28); opacity: 0; }
+        }
+        @keyframes flowDash {
+            to { stroke-dashoffset: -24; }
+        }
+
+        .orbit-ring {
+            animation: orbitSpin 12s linear infinite;
+        }
+        .orbit-ring-fast {
+            animation: orbitSpin 2.5s linear infinite;
+        }
+        .orbit-ring-reverse {
+            animation: orbitReverse 5s linear infinite;
+        }
+        .radar-wave {
+            animation: radarPulse 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+        }
+        .flow-active {
+            stroke-dasharray: 6 6;
+            animation: flowDash 0.6s linear infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+
+<header class="border-b border-slate-800 bg-slate-900/70 backdrop-blur sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="relative flex h-3.5 w-3.5 items-center justify-center">
+                <span id="livePing" class="hidden absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping"></span>
+                <span id="liveDot" class="relative inline-flex rounded-full h-3 w-3 bg-emerald-400"></span>
+            </div>
+            <h1 class="text-lg font-semibold tracking-tight">
+                Live SSE Skill Sub-Agents &amp; HITL Console
+            </h1>
+        </div>
+        <span class="text-xs font-mono text-slate-400 bg-slate-800 px-3 py-1 rounded-full border border-slate-700">
+        LangGraph4j .stream() + Spring SseEmitter
+      </span>
+    </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Left Column: Prompt, Approval Gate & Live Trace (7 cols) -->
+    <section class="lg:col-span-7 space-y-6">
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg">
+            <label for="promptInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                User Request to Parent Coordinator
+            </label>
+            <textarea
+                    id="promptInput"
+                    rows="3"
+                    class="w-full rounded-lg bg-slate-950 border border-slate-700 p-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+            >Check stock for a Mechanical Keyboard and buy 1 unit</textarea>
+
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <span class="text-xs text-slate-500">Presets:</span>
+                <button
+                        type="button"
+                        onclick="setPrompt('Is the Mechanical Keyboard currently in stock and what is the price?')"
+                        class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-md border border-slate-700 transition">
+                    1. Read-Only Catalog Check (No Pause)
+                </button>
+                <button
+                        type="button"
+                        onclick="setPrompt('Check stock for a Mechanical Keyboard and buy 1 unit')"
+                        class="text-xs bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-300 px-2.5 py-1 rounded-md border border-indigo-800/70 transition">
+                    2. Multi-Skill Purchase (Triggers HITL Gate)
+                </button>
+                <button
+                        id="followUpBtn"
+                        type="button"
+                        onclick="setPrompt('Yes, proceed with the payment now')"
+                        class="hidden text-xs bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 px-2.5 py-1 rounded-md border border-emerald-800/70 transition">
+                    3. Follow-up: &ldquo;Yes, proceed&rdquo;
+                </button>
+            </div>
+
+            <div class="mt-4 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <span id="threadBadge" class="text-xs font-mono text-slate-500">Thread: none</span>
+                    <button
+                            type="button"
+                            onclick="resetThread()"
+                            class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded border border-slate-700 transition">
+                        New Thread
+                    </button>
+                </div>
+                <button
+                        id="runBtn"
+                        onclick="startOrderStream()"
+                        class="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium px-5 py-2 rounded-lg shadow transition">
+                    Stream Agent Graph
+                </button>
+            </div>
+        </div>
+
+        <!-- HITL Approval Banner -->
+        <div id="approvalBanner" class="hidden bg-amber-950/50 border-2 border-amber-500/80 rounded-xl p-5 shadow-xl transition-all">
+            <div class="flex items-center gap-2">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-slate-950 animate-pulse">
+            INTERRUPTED &bull; AWAITING APPROVAL
+          </span>
+                <span class="text-xs font-mono text-amber-300" id="pausedNodeLabel">nextNode: action</span>
+            </div>
+            <h2 class="text-base font-semibold text-amber-100 mt-2">
+                Sensitive Tool Execution Blocked by Checkpoint
+            </h2>
+            <p class="text-sm text-amber-200/80 mt-1">
+                The <code class="font-mono bg-amber-900/60 px-1.5 py-0.5 rounded">payment_specialist</code> sub-agent paused right before invoking <code class="font-mono bg-amber-900/60 px-1.5 py-0.5 rounded">chargeCard</code>.
+            </p>
+
+            <div class="mt-4 flex flex-wrap gap-3">
+                <button
+                        id="approveBtn"
+                        onclick="approveOrderStream()"
+                        class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg shadow transition">
+                    Approve &amp; Stream Resume
+                </button>
+                <button
+                        id="rejectBtn"
+                        onclick="rejectOrder()"
+                        class="bg-rose-900/70 hover:bg-rose-800 text-rose-200 border border-rose-700 text-sm font-medium px-4 py-2 rounded-lg transition">
+                    Reject Payment
+                </button>
+            </div>
+        </div>
+
+        <!-- Output & Live SSE Event Log -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Final Output &amp; Live SSE Node Stream
+                </h3>
+                <span id="statusPill" class="text-xs font-mono px-2.5 py-0.5 rounded bg-slate-800 text-slate-400">
+            IDLE
+          </span>
+            </div>
+
+            <div id="agentOutput" class="text-sm text-slate-200 bg-slate-950 border border-slate-800 rounded-lg p-4 min-h-[88px] whitespace-pre-wrap leading-relaxed">
+                Click "Stream Agent Graph" to watch circular orbital transitions in real time.
+            </div>
+
+            <div class="mt-4">
+                <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                    Live Node Transitions
+                </h4>
+                <ul id="traceList" class="space-y-2 text-xs font-mono text-slate-400 max-h-64 overflow-y-auto">
+                    <li class="text-slate-600">Waiting for SSE stream...</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <!-- Right Column: Circular Orbital Topology & Last Event Payload (5 cols) -->
+    <aside class="lg:col-span-5 space-y-6">
+
+        <!-- Animated Circular Orbital Map -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
+            <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Orbital Sub-Agent Topology
+                </h3>
+                <span id="activeStageBadge" class="text-[11px] font-mono text-slate-400 bg-slate-950 border border-slate-800 px-2.5 py-0.5 rounded-full">
+            Standby
+          </span>
+            </div>
+
+            <!-- Radial Orbital Stage -->
+            <div class="relative flex flex-col items-center justify-center py-4 select-none">
+
+                <!-- Top Circular Node: Parent Coordinator -->
+                <div class="relative flex flex-col items-center z-10">
+                    <div class="relative w-28 h-28 flex items-center justify-center">
+                        <!-- Radar wave (shown when active) -->
+                        <div id="radar-parent" class="hidden absolute inset-0 rounded-full border-2 border-indigo-400 radar-wave"></div>
+                        <!-- Outer rotating dashed orbit -->
+                        <div id="orbit-parent" class="orbit-ring absolute inset-0 rounded-full border-2 border-dashed border-indigo-500/40"></div>
+                        <!-- Inner core circle -->
+                        <div id="core-parent" class="w-22 h-22 w-[86px] h-[86px] rounded-full bg-slate-950 border-2 border-indigo-500/60 flex flex-col items-center justify-center text-center p-2 shadow-lg transition-all duration-300">
+                            <span class="text-[11px] font-bold text-indigo-300 leading-tight">Parent</span>
+                            <span class="text-[10px] text-slate-400 leading-tight">Coordinator</span>
+                            <span class="text-[9px] font-mono text-indigo-400/80 mt-0.5">ReAct</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Animated SVG Arcs & Traveling Data Packets -->
+                <svg class="w-full h-24 -my-2 pointer-events-none" viewBox="0 0 320 96" fill="none">
+                    <!-- Left Connector Path (Parent -> Marketplace) -->
+                    <path id="path-marketplace" d="M 160 4 C 160 46, 78 46, 78 90" stroke="#334155" stroke-width="2" />
+                    <!-- Right Connector Path (Parent -> Payment) -->
+                    <path id="path-payment" d="M 160 4 C 160 46, 242 46, 242 90" stroke="#334155" stroke-width="2" />
+
+                    <!-- Animated glowing particle for Marketplace -->
+                    <circle id="packet-marketplace" r="4.5" fill="#38bdf8" class="hidden">
+                        <animateMotion dur="1.1s" repeatCount="indefinite" path="M 160 4 C 160 46, 78 46, 78 90" />
+                    </circle>
+
+                    <!-- Animated glowing particle for Payment -->
+                    <circle id="packet-payment" r="4.5" fill="#fbbf24" class="hidden">
+                        <animateMotion dur="1.1s" repeatCount="indefinite" path="M 160 4 C 160 46, 242 46, 242 90" />
+                    </circle>
+                </svg>
+
+                <!-- Bottom Two Circular Specialist Nodes -->
+                <div class="w-full grid grid-cols-2 gap-3 z-10">
+
+                    <!-- Left Orbital Node: Marketplace Specialist -->
+                    <div class="flex flex-col items-center">
+                        <div class="relative w-28 h-28 flex items-center justify-center">
+                            <div id="radar-marketplace" class="hidden absolute inset-0 rounded-full border-2 border-sky-400 radar-wave"></div>
+                            <div id="orbit-marketplace" class="orbit-ring-reverse absolute inset-0 rounded-full border-2 border-dashed border-sky-500/35"></div>
+                            <div id="core-marketplace" class="w-[88px] h-[88px] rounded-full bg-slate-950 border-2 border-sky-500/50 flex flex-col items-center justify-center text-center p-2 shadow-lg transition-all duration-300">
+                                <span class="text-[11px] font-bold text-sky-300 leading-tight">Marketplace</span>
+                                <span class="text-[9px] font-mono text-sky-400/80 mt-0.5">AUTO-RUN</span>
+                            </div>
+                        </div>
+                        <div class="mt-2 flex flex-wrap justify-center gap-1">
+                            <span class="text-[10px] font-mono bg-slate-950 border border-slate-800 px-1.5 py-0.5 rounded text-slate-300">searchCatalog</span>
+                            <span class="text-[10px] font-mono bg-slate-950 border border-slate-800 px-1.5 py-0.5 rounded text-slate-300">checkStock</span>
+                        </div>
+                    </div>
+
+                    <!-- Right Orbital Node: Payment Specialist -->
+                    <div class="flex flex-col items-center">
+                        <div class="relative w-28 h-28 flex items-center justify-center">
+                            <div id="radar-payment" class="hidden absolute inset-0 rounded-full border-2 border-amber-400 radar-wave"></div>
+                            <div id="orbit-payment" class="orbit-ring absolute inset-0 rounded-full border-2 border-dashed border-amber-500/35"></div>
+                            <div id="core-payment" class="w-[88px] h-[88px] rounded-full bg-slate-950 border-2 border-amber-500/50 flex flex-col items-center justify-center text-center p-2 shadow-lg transition-all duration-300">
+                                <span class="text-[11px] font-bold text-amber-300 leading-tight">Payment</span>
+                                <span id="paymentSubLabel" class="text-[9px] font-mono text-amber-400/80 mt-0.5">HITL GATE</span>
+                            </div>
+                        </div>
+                        <div class="mt-2 flex flex-wrap justify-center gap-1">
+                            <span class="text-[10px] font-mono bg-amber-950/40 border border-amber-800/60 px-1.5 py-0.5 rounded text-amber-200">chargeCard</span>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- Raw JSON Inspector -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Latest SSE Event Payload
+            </h3>
+            <pre id="rawJson" class="text-xs font-mono text-emerald-300 bg-slate-950 border border-slate-800 rounded-lg p-3.5 overflow-x-auto max-h-60">{}</pre>
+        </div>
+
+    </aside>
+</main>
+
+<script>
+    let currentThreadId = null;
+
+    function setPrompt(text) {
+        document.getElementById('promptInput').value = text;
+    }
+
+    function resetThread() {
+        currentThreadId = null;
+        document.getElementById('threadBadge').textContent = 'Thread: none';
+        document.getElementById('approvalBanner').classList.add('hidden');
+        document.getElementById('followUpBtn').classList.add('hidden');
+        document.getElementById('statusPill').textContent = 'IDLE';
+        document.getElementById('statusPill').className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-slate-800 text-slate-400';
+        document.getElementById('agentOutput').textContent = 'Started fresh thread. Click "Stream Agent Graph" above.';
+        document.getElementById('traceList').innerHTML = '<li class="text-slate-600">Waiting for SSE stream...</li>';
+        document.getElementById('rawJson').textContent = '{}';
+        setOrbitalState('idle');
+    }
+
+    function setLoading(isLoading) {
+        document.getElementById('runBtn').disabled = isLoading;
+        document.getElementById('approveBtn').disabled = isLoading;
+        document.getElementById('rejectBtn').disabled = isLoading;
+        const ping = document.getElementById('livePing');
+        isLoading ? ping.classList.remove('hidden') : ping.classList.add('hidden');
+    }
+
+    function appendTrace(label, detail = '', tone = 'slate') {
+        const list = document.getElementById('traceList');
+        if (list.children.length === 1 && list.children[0].classList.contains('text-slate-600')) {
+            list.innerHTML = '';
+        }
+        const tones = {
+            slate: 'text-slate-300 border-slate-800',
+            indigo: 'text-indigo-300 border-indigo-900/70',
+            sky: 'text-sky-300 border-sky-900/70',
+            amber: 'text-amber-300 border-amber-800/80',
+            emerald: 'text-emerald-300 border-emerald-900/70',
+            rose: 'text-rose-300 border-rose-900/70'
+        };
+        const time = new Date().toLocaleTimeString();
+        const li = document.createElement('li');
+        li.className = `${tones[tone] || tones.slate} bg-slate-950 border px-3 py-2 rounded`;
+        li.innerHTML = `<div class="font-semibold">[${time}] ${escapeHtml(label)}</div>` +
+            (detail ? `<div class="text-slate-400 mt-0.5 truncate">${escapeHtml(detail)}</div>` : '');
+        list.appendChild(li);
+        list.scrollTop = list.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    // Drives circular radar pulses, orbit speed, and SVG traveling packets
+    function setOrbitalState(mode) {
+        const stageBadge = document.getElementById('activeStageBadge');
+        const radars = ['radar-parent', 'radar-marketplace', 'radar-payment'];
+        const packets = ['packet-marketplace', 'packet-payment'];
+        const pathMarket = document.getElementById('path-marketplace');
+        const pathPay = document.getElementById('path-payment');
+
+        const coreParent = document.getElementById('core-parent');
+        const coreMarket = document.getElementById('core-marketplace');
+        const corePay = document.getElementById('core-payment');
+
+        const orbitParent = document.getElementById('orbit-parent');
+        const orbitMarket = document.getElementById('orbit-marketplace');
+        const orbitPay = document.getElementById('orbit-payment');
+
+        // Reset all visual states
+        radars.forEach(id => document.getElementById(id).classList.add('hidden'));
+        packets.forEach(id => document.getElementById(id).classList.add('hidden'));
+        [pathMarket, pathPay].forEach(p => {
+            p.setAttribute('stroke', '#334155');
+            p.classList.remove('flow-active');
+        });
+        [coreParent, coreMarket, corePay].forEach(c => {
+            c.classList.remove('scale-110', 'shadow-[0_0_25px_rgba(99,102,241,0.6)]', 'shadow-[0_0_25px_rgba(56,189,248,0.6)]', 'shadow-[0_0_25px_rgba(251,191,36,0.7)]', 'shadow-[0_0_25px_rgba(52,211,153,0.6)]', 'border-emerald-400');
+        });
+        orbitParent.classList.remove('orbit-ring-fast');
+        orbitMarket.classList.remove('orbit-ring-fast');
+        orbitPay.classList.remove('orbit-ring-fast');
+        document.getElementById('paymentSubLabel').textContent = 'HITL GATE';
+
+        if (mode === 'idle') {
+            stageBadge.textContent = 'Standby';
+            return;
+        }
+
+        if (mode === 'parent') {
+            stageBadge.textContent = 'Parent Reasoning...';
+            document.getElementById('radar-parent').classList.remove('hidden');
+            orbitParent.classList.add('orbit-ring-fast');
+            coreParent.classList.add('scale-110', 'shadow-[0_0_25px_rgba(99,102,241,0.6)]');
+        } else if (mode === 'marketplace') {
+            stageBadge.textContent = 'Querying Catalog...';
+            document.getElementById('radar-marketplace').classList.remove('hidden');
+            document.getElementById('packet-marketplace').classList.remove('hidden');
+            pathMarket.setAttribute('stroke', '#38bdf8');
+            pathMarket.classList.add('flow-active');
+            orbitMarket.classList.add('orbit-ring-fast');
+            coreMarket.classList.add('scale-110', 'shadow-[0_0_25px_rgba(56,189,248,0.6)]');
+        } else if (mode === 'payment') {
+            stageBadge.textContent = 'Processing Payment...';
+            document.getElementById('radar-payment').classList.remove('hidden');
+            document.getElementById('packet-payment').classList.remove('hidden');
+            pathPay.setAttribute('stroke', '#fbbf24');
+            pathPay.classList.add('flow-active');
+            orbitPay.classList.add('orbit-ring-fast');
+            corePay.classList.add('scale-110', 'shadow-[0_0_25px_rgba(251,191,36,0.7)]');
+        } else if (mode === 'paused') {
+            stageBadge.textContent = 'Paused at HITL Gate';
+            document.getElementById('radar-payment').classList.remove('hidden');
+            pathPay.setAttribute('stroke', '#f59e0b');
+            corePay.classList.add('scale-110', 'shadow-[0_0_25px_rgba(251,191,36,0.7)]');
+            document.getElementById('paymentSubLabel').textContent = 'PAUSED';
+        } else if (mode === 'completed') {
+            stageBadge.textContent = 'Completed';
+            coreParent.classList.add('border-emerald-400', 'shadow-[0_0_25px_rgba(52,211,153,0.6)]');
+        }
+    }
+
+    async function consumeSsePost(url, bodyObj) {
+        setLoading(true);
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'text/event-stream'
+            },
+            body: bodyObj ? JSON.stringify(bodyObj) : null
+        });
+
+        if (!response.ok || !response.body) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const events = buffer.split('\n\n');
+            buffer = events.pop();
+
+            for (const rawEvent of events) {
+                if (!rawEvent.trim()) continue;
+                let eventName = 'message';
+                let dataLines = [];
+
+                for (const line of rawEvent.split('\n')) {
+                    if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+                }
+
+                if (dataLines.length > 0) {
+                    const payload = JSON.parse(dataLines.join('\n'));
+                    handleSseEvent(eventName, payload);
+                }
+            }
+        }
+    }
+
+    function handleSseEvent(eventName, data) {
+        document.getElementById('rawJson').textContent = JSON.stringify({ event: eventName, ...data }, null, 2);
+        const pill = document.getElementById('statusPill');
+        const banner = document.getElementById('approvalBanner');
+        const output = document.getElementById('agentOutput');
+        const followUpBtn = document.getElementById('followUpBtn');
+
+        if (data.threadId) {
+            currentThreadId = data.threadId;
+            document.getElementById('threadBadge').textContent = `Thread: ${currentThreadId}`;
+        }
+
+        if (eventName === 'session') {
+            followUpBtn.classList.add('hidden');
+            setOrbitalState('parent');
+            pill.textContent = 'STREAMING';
+            pill.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40';
+            appendTrace('SSE Session Active', `threadId=${data.threadId}`, 'indigo');
+        } else if (eventName === 'node') {
+            const lower = `${data.node} ${data.preview}`.toLowerCase();
+            if (lower.includes('marketplace') || lower.includes('sku-') || lower.includes('stock')) {
+                setOrbitalState('marketplace');
+                appendTrace(`Node Transition: ${data.node}`, data.preview, 'sky');
+            } else if (lower.includes('payment') || lower.includes('chargecard')) {
+                setOrbitalState('payment');
+                appendTrace(`Node Transition: ${data.node}`, data.preview, 'amber');
+            } else {
+                setOrbitalState('parent');
+                appendTrace(`Node Transition: ${data.node}`, data.preview, 'indigo');
+            }
+            if (data.preview) output.textContent = data.preview;
+        } else if (eventName === 'paused') {
+            followUpBtn.classList.add('hidden');
+            setOrbitalState('paused');
+            pill.textContent = 'AWAITING_APPROVAL';
+            pill.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+            document.getElementById('pausedNodeLabel').textContent = `nextNode: ${JSON.stringify(data.nextNode)}`;
+            banner.classList.remove('hidden');
+            output.textContent = 'Execution halted at checkpoint before chargeCard. Click "Approve & Stream Resume" to continue.';
+            appendTrace(`Checkpoint Interrupted at ${JSON.stringify(data.nextNode)}`, 'Awaiting human approval', 'amber');
+        } else if (eventName === 'completed') {
+            setOrbitalState('completed');
+            pill.textContent = 'COMPLETED';
+            pill.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+            banner.classList.add('hidden');
+
+            const reply = data.lastMessage || 'Completed.';
+            output.textContent = reply;
+            appendTrace('Graph Completed (__END__)', reply, 'emerald');
+
+            // Reveal Preset 3 only when the agent asks a confirmation question on an active thread
+            const askedConfirmation = reply.includes('?') || /proceed|confirm|would you like/i.test(reply);
+            if (currentThreadId && askedConfirmation) {
+                followUpBtn.classList.remove('hidden');
+            } else {
+                followUpBtn.classList.add('hidden');
+            }
+        } else if (eventName === 'error') {
+            setOrbitalState('idle');
+            pill.textContent = 'ERROR';
+            pill.className = 'text-xs font-mono px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40';
+            output.textContent = `Stream error: ${data.message}`;
+            appendTrace('Stream Error', data.message, 'rose');
+        }
+    }
+
+    async function startOrderStream() {
+        const prompt = document.getElementById('promptInput').value.trim();
+        if (!prompt) return;
+
+        if (!currentThreadId) {
+            document.getElementById('traceList').innerHTML = '';
+        }
+        document.getElementById('approvalBanner').classList.add('hidden');
+        document.getElementById('agentOutput').textContent = 'Streaming sub-agent execution...';
+        setOrbitalState('parent');
+
+        try {
+            await consumeSsePost('/api/orders/stream', {
+                prompt,
+                threadId: currentThreadId
+            });
+        } catch (err) {
+            appendTrace('Connection Failed', err.message, 'rose');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function approveOrderStream() {
+        if (!currentThreadId) return;
+        setOrbitalState('payment');
+        appendTrace('Human Approved -> Resuming Checkpoint Stream', `threadId=${currentThreadId}`, 'amber');
+
+        try {
+            await consumeSsePost(`/api/orders/${currentThreadId}/approve/stream`, null);
+        } catch (err) {
+            appendTrace('Resume Failed', err.message, 'rose');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function rejectOrder() {
+        if (!currentThreadId) return;
+        setLoading(true);
+        try {
+            const res = await fetch(`/api/orders/${currentThreadId}/reject`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reason: 'Declined via Live Console' })
+            });
+            const data = await res.json();
+            document.getElementById('approvalBanner').classList.add('hidden');
+            document.getElementById('followUpBtn').classList.add('hidden');
+            document.getElementById('statusPill').textContent = 'REJECTED';
+            document.getElementById('agentOutput').textContent = data.message;
+            setOrbitalState('idle');
+            appendTrace('Payment Rejected', data.message, 'rose');
+        } finally {
+            setLoading(false);
+        }
+    }
+</script>
+</body>
+</html>
